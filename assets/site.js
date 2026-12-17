@@ -1,7 +1,7 @@
 /* ============================================================================
    PRESSING DE VERNIER — comportements communs à toutes les pages
    ----------------------------------------------------------------------------
-   Il est decoupe en douze sections numerotees, dans cet ordre :
+   Il est decoupe en treize sections numerotees, dans cet ordre :
      1. ouvrir et fermer le menu sur téléphone
      2. faire apparaître les blocs quand on descend dans la page
      3. écrire partout les coordonnées et les horaires
@@ -14,10 +14,12 @@
     10. dresser les six métiers, sur la page d'accueil
     11. citer quelques prix choisis, hors d'un tableau
     12. résumer les horaires sur une ligne
+    13. afficher l'annonce temporaire, entre ses deux dates
 
    Vous n'avez normalement jamais besoin d'y toucher.
      Pour changer un prix    : data/tarifs.js
      Pour changer un horaire : data/etablissement.js
+     Pour une annonce        : data/annonce.js
      Pour changer l'adresse
      ou le téléphone         : data/etablissement.js
    ============================================================================ */
@@ -1124,3 +1126,187 @@ document.querySelectorAll('[data-horaires-resume]').forEach(el => {
   const samedi  = plagesLisibles(HORAIRES[6]);
   el.textContent = 'Lu–Ve ' + semaine + ' · Sa ' + samedi;
 });
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   13 · L'ANNONCE TEMPORAIRE
+   ----------------------------------------------------------------------------
+   Un bandeau en tête du contenu, sur toutes les pages, entre deux dates
+   écrites dans data/annonce.js. Il apparaît le premier jour et disparaît
+   après le dernier, sans qu'on y touche.
+
+   LA RÈGLE QUI PRIME SUR TOUT : une annonce mal écrite ne casse jamais le
+   site. Le pire qui puisse arriver, c'est que le bandeau ne s'affiche pas.
+   Trois protections, dans cet ordre :
+
+     · data/annonce.js est chargé APRÈS ce fichier, dans sa propre balise.
+       Une virgule en trop ou un guillemet manquant arrêtent ce fichier-là
+       et lui seul : tout le reste du site a déjà été construit. Chargé
+       avant, un nom déclaré deux fois aurait pu arrêter celui-ci.
+
+     · Le bandeau n'est donc construit qu'une fois toute la page lue
+       (`DOMContentLoaded`), quand data/annonce.js a eu sa chance.
+
+     · Tout se passe dans un try/catch. Un fichier dont l'exécution a
+       échoué laisse `ANNONCE` dans un état où le simple fait de la lire
+       lève une erreur : elle est rattrapée, et l'on sort sans rien
+       afficher. Chaque valeur est vérifiée avant d'être employée ; la
+       moindre anomalie fait sortir de la même façon.
+
+   Le texte est posé par `textContent`, jamais comme du HTML : ce qu'on
+   écrit dans le fichier s'affiche tel quel.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* « 2026-12-17 » → la même chaîne si c'est un vrai jour du calendrier,
+   sinon `null`. « 2026-02-30 » et « 2026-12-1 » sont refusés. */
+function dateAnnonce(valeur) {
+  if (typeof valeur !== 'string') return null;
+  const t = valeur.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (!m) return null;
+  const a = Number(m[1]), mo = Number(m[2]), j = Number(m[3]);
+  const d = new Date(Date.UTC(a, mo - 1, j));
+  if (d.getUTCFullYear() !== a || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== j) return null;
+  return t;
+}
+
+/* Le jour qu'il est À GENÈVE, sous la même forme « AAAA-MM-JJ ». Un
+   visiteur à Montréal à 20h le 2 janvier est déjà le 3 en Suisse : c'est
+   le calendrier du magasin qui compte, pas celui du visiteur. Sans Intl,
+   repli sur la date de l'appareil. Deux dates de cette forme se comparent
+   comme du texte : « 2026-12-31 » < « 2027-01-01 ». */
+function aujourdhuiEnSuisse() {
+  try {
+    const parties = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Zurich', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const p = type => parties.find(x => x.type === type).value;
+    return p('year') + '-' + p('month') + '-' + p('day');
+  } catch (e) {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+         + '-' + String(d.getDate()).padStart(2, '0');
+  }
+}
+
+/* L'espace devant « : » ou « ? » devient insécable : sur téléphone, les
+   deux points ne tombent jamais seuls en début de ligne. */
+function typographieAnnonce(texte) {
+  return texte.trim()
+    .replace(/\s+/g, ' ')
+    .replace(/ ([:;!?»])/g, '\u00A0$1')
+    .replace(/« /g, '«\u00A0');
+}
+
+/* L'annonce, lue et vérifiée. `null` dès que quelque chose cloche. */
+function lireAnnonce() {
+  if (typeof ANNONCE === 'undefined' || !ANNONCE || typeof ANNONCE !== 'object') return null;
+
+  const type = typeof ANNONCE.type === 'string' ? ANNONCE.type.trim().toLowerCase() : '';
+  if (type !== 'fermeture' && type !== 'info') return null;
+
+  if (typeof ANNONCE.titre !== 'string' || !ANNONCE.titre.trim()) return null;
+  if (typeof ANNONCE.texte !== 'string' || !ANNONCE.texte.trim()) return null;
+
+  const du = dateAnnonce(ANNONCE.du), au = dateAnnonce(ANNONCE.au);
+  if (!du || !au || au < du) return null;
+
+  const jour = aujourdhuiEnSuisse();
+  if (jour < du || jour > au) return null;
+
+  return {
+    type,
+    titre: typographieAnnonce(ANNONCE.titre),
+    texte: typographieAnnonce(ANNONCE.texte)
+  };
+}
+
+/* LE BANDEAU, en tête du contenu. Pas au-dessus de la bande du logo : elle
+   est fixe, et un bandeau dans le flux y passerait dessous. Ici il est la
+   première chose qu'on lit sous l'en-tête, il défile avec la page et ne
+   prend jamais l'écran d'un téléphone en otage. Placé DANS <main>, le lien
+   d'évitement « Aller au contenu » y mène aussi.
+
+   Une <section> nommée et non role="alert" : l'annonce est là au
+   chargement, elle n'interrompt rien. Elle est lue dans l'ordre de la page. */
+function bandeauAnnonce(a) {
+  const section = document.createElement('section');
+  section.className = 'annonce annonce-' + a.type;
+  section.setAttribute('aria-label',
+    a.type === 'fermeture' ? 'Avis de fermeture du magasin' : 'Annonce du magasin');
+
+  const zone = document.createElement('div');
+  zone.className = 'zone';
+
+  const losange = document.createElement('span');
+  losange.className = 'annonce-losange';
+  losange.setAttribute('aria-hidden', 'true');
+
+  const corps = document.createElement('div');
+  const titre = document.createElement('p');
+  titre.className = 'annonce-titre';
+  titre.textContent = a.titre;
+  const texte = document.createElement('p');
+  texte.className = 'annonce-texte';
+  texte.textContent = a.texte;
+  corps.append(titre, texte);
+
+  zone.append(losange, corps);
+  section.append(zone);
+  return section;
+}
+
+/* LES HORAIRES N'ONT PLUS À ÊTRE CRUS SUR PAROLE pendant une fermeture.
+   Le titre de l'annonce passe au-dessus du tableau, et les jours ouvrés
+   passent en gris, heures barrées. Les jours déjà fermés ne changent pas :
+   ils restent vrais. Rien n'est modifié dans data/etablissement.js — tout
+   disparaît avec l'annonce. */
+function suspendreHoraires(a) {
+  document.querySelectorAll('[data-horaires]').forEach(dl => {
+    const avis = document.createElement('p');
+    avis.className = 'horaires-avis';
+    const losange = document.createElement('span');
+    losange.setAttribute('aria-hidden', 'true');
+    /* Ce que l'œil comprend au trait barré, un lecteur d'écran ne l'entend
+       pas : la phrase le lui dit. */
+    const precision = document.createElement('span');
+    precision.className = 'lecture-seule';
+    precision.textContent = ' : les horaires habituels ci-dessous ne s’appliquent pas pendant la fermeture.';
+    avis.append(losange, a.titre, precision);
+    dl.before(avis);
+    dl.classList.add('horaires-suspendus');
+
+    dl.querySelectorAll('[data-jour]').forEach(ligne => {
+      if (!(HORAIRES[ligne.dataset.jour] || []).length) return;
+      ligne.classList.add('suspendu');
+      const dd = ligne.querySelector('dd');
+      if (!dd) return;
+      const barre = document.createElement('s');
+      barre.textContent = dd.textContent;
+      dd.replaceChildren(barre);
+    });
+  });
+}
+
+function afficherAnnonce() {
+  try {
+    const a = lireAnnonce();
+    if (!a) return;
+    const contenu = document.getElementById('contenu') || document.querySelector('main');
+    if (!contenu) return;
+    /* Les horaires d'abord : s'ils échouaient, aucun bandeau ne doit
+       annoncer une fermeture que le tableau d'en dessous contredirait. */
+    if (a.type === 'fermeture') suspendreHoraires(a);
+    contenu.prepend(bandeauAnnonce(a));
+  } catch (e) {
+    /* Silence voulu : une annonce mal écrite ne doit rien montrer. */
+  }
+}
+
+try {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', afficherAnnonce);
+  } else {
+    afficherAnnonce();
+  }
+} catch (e) { /* idem */ }
