@@ -40,6 +40,11 @@
      3,15:1 et l'or clair à 2,16:1 — tous deux restent justes pour un grand
      texte, un filet ou un aplat, jamais pour une légende. */
   --or-grave:      #82631F;   /* 5,05:1 sur ivoire                 */
+  /* L'or gravé ne tient que 4,22:1 sur --papier, plus soutenu que l'ivoire.
+     Un seul emploi : le titre de l'annonce « info », 13 px sur papier. Le
+     même or foncé de 8 % y tient 4,78:1. Inscrit dans
+     imprimes/identite/palette.md. */
+  --or-grave-papier: #785B1D; /* 4,78:1 sur papier                 */
   --acier:         #8A979B;   /* gris froid — filets, bordures     */
   /* Le gris du PETIT TEXTE. Même logique que --or-grave : --acier tient
      2,71:1 sur l'ivoire, très en dessous des 4,5:1 qu'exige une légende ou
@@ -1038,12 +1043,14 @@ a.pastille:hover{ color:var(--vert); text-decoration-style:solid; text-decoratio
    Le titre de l'annonce passe au-dessus du tableau ; les jours ouvrés
    s'effacent en gris, heures barrées. Les jours déjà fermés ne bougent pas.
 
-   LE GRIS EST MESURÉ, PAS ESTIMÉ. Plus clair que --acier-texte, il ne peut
-   pas l'être de beaucoup : celui-ci ne tient que 4,74:1 sur le trait du
-   quadrillage, le pire point du fond. #5D6B6F, même teinte relevée de 2 %,
-   tient 4,70:1 sur l'ivoire et 4,53:1 sur le trait. Un cran de plus
-   (#5F6D70) tombe à 4,40:1. Ce sont surtout les noms des jours, en
-   graphite d'ordinaire, qui pâlissent. */
+   LE GRIS EST L'ACIER DE LA MAISON, --acier-texte, mesuré : 4,91:1 sur
+   l'ivoire et 4,74:1 sur le trait du quadrillage, le pire point du fond.
+   Les heures sont déjà de ce gris ; ce sont les noms des jours, en graphite
+   d'ordinaire, qui pâlissent.
+
+   Dans le pied de page, sur le vert, le même effacement prend
+   --sur-nuit-doux, le gris du pied : 8,42:1 sur --v3, le cran le plus clair
+   de son dégradé. */
 .horaires-avis{
   display:flex; align-items:baseline; gap:12px;
   margin:var(--s3) 0 0;
@@ -1056,8 +1063,15 @@ a.pastille:hover{ color:var(--vert); text-decoration-style:solid; text-decoratio
 }
 .horaires.horaires-suspendus{ margin-top:var(--s2); }
 .horaires > div.suspendu,
-.horaires > div.suspendu dd{ color:#5D6B6F; }
+.horaires > div.suspendu dd{ color:var(--acier-texte); }
 .horaires > div.suspendu s{ text-decoration-thickness:1px; }
+
+.pied .horaires-avis{
+  margin:0 0 6px; font-size:var(--t-m); color:var(--sur-nuit);
+}
+.pied .horaires-avis > span[aria-hidden]{ background:var(--or-clair); width:6px; height:6px; }
+.pied-horaires li.suspendu span:first-child{ color:var(--sur-nuit-doux); }
+.pied-horaires li.suspendu s{ text-decoration-thickness:1px; }
 
 /* ============================================================================
    L'ANNONCE TEMPORAIRE — en tête du contenu, sur toutes les pages
@@ -1072,7 +1086,7 @@ a.pastille:hover{ color:var(--vert); text-decoration-style:solid; text-decoratio
    CONTRASTES, mesurés :
      fermeture  titre #C9A24D sur #04180F   7,66:1
                 texte #F6F3EC sur #04180F  16,58:1
-     info       titre #785B1D sur #E8DFCA   4,78:1
+     info       titre --or-grave-papier sur #E8DFCA   4,78:1
                 texte #04321E sur #E8DFCA  10,70:1
    Le titre « info » n'est PAS en --or-grave : #82631F ne tient que 4,22:1
    sur le papier, sous le seuil de 4,5:1 d'un texte de 13 px. #785B1D est le
@@ -1106,7 +1120,7 @@ a.pastille:hover{ color:var(--vert); text-decoration-style:solid; text-decoratio
   border-top:2px solid var(--or); border-bottom:1px solid #D9CAA6;
 }
 .annonce-info .annonce-losange{ background:var(--or); }
-.annonce-info .annonce-titre{ color:#785B1D; }
+.annonce-info .annonce-titre{ color:var(--or-grave-papier); }
 .annonce-info .annonce-texte{ color:var(--vert); }
 
 /* LE PLAN D'ACCÈS — le dessin vectoriel du flyer, lien vers l'itinéraire.

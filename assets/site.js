@@ -1135,27 +1135,50 @@ document.querySelectorAll('[data-horaires-resume]').forEach(el => {
    écrites dans data/annonce.js. Il apparaît le premier jour et disparaît
    après le dernier, sans qu'on y touche.
 
+   UNE FERMETURE A TROIS DATES, PAS DEUX. Le bandeau prévient les clients
+   plusieurs jours avant que le magasin ne ferme vraiment :
+
+       du        le bandeau s'affiche ............ rien d'autre ne change
+       ferme_du  le magasin ferme vraiment ....... la pastille dit « Fermé »,
+                                                   les horaires sont barrés
+       au        dernier jour fermé .............. tout revient le lendemain
+
+   Entre `du` et `ferme_du`, le magasin est ouvert : la pastille continue de
+   le calculer sur les horaires réels, et les horaires ne sont pas barrés.
+   Une pastille « Fermé » un jour d'ouverture ferait perdre des clients.
+
    LA RÈGLE QUI PRIME SUR TOUT : une annonce mal écrite ne casse jamais le
    site. Le pire qui puisse arriver, c'est que le bandeau ne s'affiche pas.
    Trois protections, dans cet ordre :
 
      · data/annonce.js est chargé APRÈS ce fichier, dans sa propre balise.
        Une virgule en trop ou un guillemet manquant arrêtent ce fichier-là
-       et lui seul : tout le reste du site a déjà été construit. Chargé
-       avant, un nom déclaré deux fois aurait pu arrêter celui-ci.
+       et lui seul : tout le reste du site a déjà été construit, pastille
+       et horaires compris. Chargé avant, un nom déclaré deux fois aurait pu
+       arrêter celui-ci.
 
-     · Le bandeau n'est donc construit qu'une fois toute la page lue
-       (`DOMContentLoaded`), quand data/annonce.js a eu sa chance.
+     · L'annonce n'est donc lue qu'une fois toute la page lue
+       (`DOMContentLoaded`), quand data/annonce.js a eu sa chance. Ce
+       qu'elle change — bandeau, pastille, horaires — vient PAR-DESSUS ce
+       que les sections 3 et 4 ont déjà calculé : si elle ne fait rien, le
+       site est exactement celui d'avant.
 
      · Tout se passe dans un try/catch. Un fichier dont l'exécution a
        échoué laisse `ANNONCE` dans un état où le simple fait de la lire
        lève une erreur : elle est rattrapée, et l'on sort sans rien
-       afficher. Chaque valeur est vérifiée avant d'être employée ; la
-       moindre anomalie fait sortir de la même façon.
+       changer. Chaque valeur est vérifiée avant d'être employée ; la
+       moindre anomalie fait sortir de la même façon. Une `ferme_du`
+       absente ou fausse n'éteint que la fermeture : le bandeau reste.
 
    Le texte est posé par `textContent`, jamais comme du HTML : ce qu'on
    écrit dans le fichier s'affiche tel quel.
    ═══════════════════════════════════════════════════════════════════════════ */
+
+const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet',
+              'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+/* Les abréviations d'usage, pour la pastille : voir `pastilleFermee`. */
+const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avril', 'mai', 'juin', 'juil.',
+                     'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
 /* « 2026-12-17 » → la même chaîne si c'est un vrai jour du calendrier,
    sinon `null`. « 2026-02-30 » et « 2026-12-1 » sont refusés. */
@@ -1170,23 +1193,70 @@ function dateAnnonce(valeur) {
   return t;
 }
 
-/* Le jour qu'il est À GENÈVE, sous la même forme « AAAA-MM-JJ ». Un
+/* Le jour qu'il est À GENÈVE, sous la même forme « AAAA-MM-JJ », et
+   l'heure, en minutes depuis minuit comme dans data/etablissement.js. Un
    visiteur à Montréal à 20h le 2 janvier est déjà le 3 en Suisse : c'est
    le calendrier du magasin qui compte, pas celui du visiteur. Sans Intl,
    repli sur la date de l'appareil. Deux dates de cette forme se comparent
    comme du texte : « 2026-12-31 » < « 2027-01-01 ». */
-function aujourdhuiEnSuisse() {
+function maintenantEnSuisse() {
   try {
     const parties = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Zurich', year: 'numeric', month: '2-digit', day: '2-digit'
+      timeZone: 'Europe/Zurich', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
     }).formatToParts(new Date());
     const p = type => parties.find(x => x.type === type).value;
-    return p('year') + '-' + p('month') + '-' + p('day');
+    return { jour: p('year') + '-' + p('month') + '-' + p('day'),
+             minutes: Number(p('hour')) * 60 + Number(p('minute')) };
   } catch (e) {
     const d = new Date();
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
-         + '-' + String(d.getDate()).padStart(2, '0');
+    return { jour: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+                 + '-' + String(d.getDate()).padStart(2, '0'),
+             minutes: d.getHours() * 60 + d.getMinutes() };
   }
+}
+
+/* « 2026-12-22 » + 1 → « 2026-12-23 », et le jour de la semaine. */
+function jourSuivant(iso, n) {
+  const [a, m, j] = iso.split('-').map(Number);
+  const d = new Date(Date.UTC(a, m - 1, j + n));
+  return { iso: d.toISOString().slice(0, 10), semaine: d.getUTCDay() };
+}
+
+/* Le jour de la PROCHAINE ouverture, d'après les horaires réels : aujourd'hui
+   si une plage commence plus tard, sinon le premier jour suivant qui a des
+   horaires. `null` si le magasin est ouvert en ce moment — il n'y a pas de
+   prochaine ouverture à annoncer — ou si la semaine entière est vide. */
+function prochaineOuverture(maintenant) {
+  const aujourdhui = HORAIRES[jourSuivant(maintenant.jour, 0).semaine] || [];
+  if (aujourdhui.some(([a, b]) => maintenant.minutes >= a && maintenant.minutes < b)) return null;
+  for (let i = 0; i <= 7; i++) {
+    const d = jourSuivant(maintenant.jour, i);
+    const plages = HORAIRES[d.semaine] || [];
+    if (i === 0 ? plages.some(([debut]) => debut > maintenant.minutes) : plages.length) return d.iso;
+  }
+  return null;
+}
+
+/* Le premier jour OUVRÉ après le dernier jour fermé, lu dans les horaires
+   réels : une fermeture qui finit un samedi rouvre le lundi, pas le
+   dimanche. « 2027-01-03 » → { long: « lundi 4 janvier »,
+   court: « le 4 janv. » }. `null` si aucun jour de la quinzaine suivante
+   n'a d'horaires. */
+function jourDeReouverture(au) {
+  const [a, m, j] = au.split('-').map(Number);
+  for (let i = 1; i <= 14; i++) {
+    const d = new Date(Date.UTC(a, m - 1, j + i));
+    const jour = d.getUTCDay();
+    if ((HORAIRES[jour] || []).length) {
+      const quantieme = d.getUTCDate() + (d.getUTCDate() === 1 ? 'er' : '');
+      return {
+        long:  JOURS[jour].toLowerCase() + ' ' + quantieme + ' ' + MOIS[d.getUTCMonth()],
+        court: 'le ' + quantieme + ' ' + MOIS_COURTS[d.getUTCMonth()]
+      };
+    }
+  }
+  return null;
 }
 
 /* L'espace devant « : » ou « ? » devient insécable : sur téléphone, les
@@ -1198,7 +1268,8 @@ function typographieAnnonce(texte) {
     .replace(/« /g, '«\u00A0');
 }
 
-/* L'annonce, lue et vérifiée. `null` dès que quelque chose cloche. */
+/* L'annonce, lue et vérifiée. `null` dès que quelque chose cloche, ou hors
+   de sa fenêtre. `ferme` dit si le magasin est fermé AUJOURD'HUI. */
 function lireAnnonce() {
   if (typeof ANNONCE === 'undefined' || !ANNONCE || typeof ANNONCE !== 'object') return null;
 
@@ -1211,11 +1282,34 @@ function lireAnnonce() {
   const du = dateAnnonce(ANNONCE.du), au = dateAnnonce(ANNONCE.au);
   if (!du || !au || au < du) return null;
 
-  const jour = aujourdhuiEnSuisse();
+  const maintenant = maintenantEnSuisse();
+  const jour = maintenant.jour;
   if (jour < du || jour > au) return null;
 
+  /* La fermeture réelle : seulement pour une annonce « fermeture », avec
+     une `ferme_du` lisible et comprise entre `du` et `au`.
+
+     `veille` : le magasin est encore ouvert ces jours-ci, mais il est fermé
+     À CET INSTANT (le soir, le dimanche) et sa prochaine ouverture
+     habituelle tomberait dans la fermeture. Le 22 décembre à 19h, la
+     pastille aurait dit « ouvre mercredi à 8h00 » — mercredi 23 est fermé.
+     Elle annonce alors directement la réouverture. */
+  let ferme = false, veille = false, reouverture = null;
+  if (type === 'fermeture') {
+    const fermeDu = dateAnnonce(ANNONCE.ferme_du);
+    if (fermeDu && fermeDu >= du && fermeDu <= au) {
+      if (jour >= fermeDu) {
+        ferme = true;
+      } else {
+        const prochaine = prochaineOuverture(maintenant);
+        veille = Boolean(prochaine && prochaine >= fermeDu && prochaine <= au);
+      }
+      if (ferme || veille) reouverture = jourDeReouverture(au);
+    }
+  }
+
   return {
-    type,
+    type, ferme, veille, reouverture,
     titre: typographieAnnonce(ANNONCE.titre),
     texte: typographieAnnonce(ANNONCE.texte)
   };
@@ -1256,35 +1350,79 @@ function bandeauAnnonce(a) {
   return section;
 }
 
+/* La ligne posée au-dessus d'horaires suspendus : losange d'or et titre de
+   l'annonce. Ce que l'œil comprend au trait barré, un lecteur d'écran ne
+   l'entend pas : la phrase cachée le lui dit. */
+function avisHoraires(a) {
+  const avis = document.createElement('p');
+  avis.className = 'horaires-avis';
+  const losange = document.createElement('span');
+  losange.setAttribute('aria-hidden', 'true');
+  const precision = document.createElement('span');
+  precision.className = 'lecture-seule';
+  precision.textContent = ' : les horaires habituels ci-dessous ne s’appliquent pas pendant la fermeture.';
+  avis.append(losange, a.titre, precision);
+  return avis;
+}
+
+/* Le texte d'un élément, remplacé par le même texte barré. */
+function barrer(el) {
+  const s = document.createElement('s');
+  s.textContent = el.textContent;
+  el.replaceChildren(s);
+}
+
 /* LES HORAIRES N'ONT PLUS À ÊTRE CRUS SUR PAROLE pendant une fermeture.
-   Le titre de l'annonce passe au-dessus du tableau, et les jours ouvrés
-   passent en gris, heures barrées. Les jours déjà fermés ne changent pas :
-   ils restent vrais. Rien n'est modifié dans data/etablissement.js — tout
-   disparaît avec l'annonce. */
+   Le titre de l'annonce passe au-dessus, et les jours ouvrés passent en
+   gris, heures barrées. Les jours déjà fermés ne changent pas : ils restent
+   vrais. Rien n'est modifié dans data/etablissement.js — tout disparaît
+   avec la fermeture.
+
+   Deux tableaux : celui de la page « Nous trouver » (`data-horaires`, un
+   jour par ligne) et celui du pied de page (`data-horaires-groupes`, les
+   jours semblables réunis). */
 function suspendreHoraires(a) {
   document.querySelectorAll('[data-horaires]').forEach(dl => {
-    const avis = document.createElement('p');
-    avis.className = 'horaires-avis';
-    const losange = document.createElement('span');
-    losange.setAttribute('aria-hidden', 'true');
-    /* Ce que l'œil comprend au trait barré, un lecteur d'écran ne l'entend
-       pas : la phrase le lui dit. */
-    const precision = document.createElement('span');
-    precision.className = 'lecture-seule';
-    precision.textContent = ' : les horaires habituels ci-dessous ne s’appliquent pas pendant la fermeture.';
-    avis.append(losange, a.titre, precision);
-    dl.before(avis);
+    dl.before(avisHoraires(a));
     dl.classList.add('horaires-suspendus');
-
     dl.querySelectorAll('[data-jour]').forEach(ligne => {
       if (!(HORAIRES[ligne.dataset.jour] || []).length) return;
-      ligne.classList.add('suspendu');
       const dd = ligne.querySelector('dd');
       if (!dd) return;
-      const barre = document.createElement('s');
-      barre.textContent = dd.textContent;
-      dd.replaceChildren(barre);
+      ligne.classList.add('suspendu');
+      barrer(dd);
     });
+  });
+
+  document.querySelectorAll('[data-horaires-groupes]').forEach(ul => {
+    ul.before(avisHoraires(a));
+    ul.querySelectorAll('li').forEach(li => {
+      const heures = li.lastElementChild;
+      if (!heures || heures.textContent === plagesLisibles([])) return;
+      li.classList.add('suspendu');
+      barrer(heures);
+    });
+  });
+}
+
+/* LA PASTILLE NE DIT PLUS « OUVERT ». Elle a l'air calculée en direct, et
+   on la croit plus volontiers que le bandeau. Même élément, même gabarit
+   que d'habitude — « Fermé · ouvre vendredi à 8h00 » — seul le texte
+   change : « Fermé · rouvre le 4 janv. ».
+
+   LE TEXTE EST COURT PAR NÉCESSITÉ, mesuré à 360 px de large : la pastille
+   y tient sur deux lignes, 43 px dans une bande de 45. « rouvre lundi
+   4 janvier » passait sur trois lignes et sortait de la bande. Sans le
+   jour de la semaine et avec le mois abrégé, les douze mois tiennent sur
+   deux lignes, « le 30 sept. » compris. Le lecteur d'écran, lui, reçoit
+   la date entière par l'`aria-label`. */
+function pastilleFermee(a) {
+  const texte = a.reouverture ? 'Fermé · rouvre ' + a.reouverture.court : 'Fermé';
+  const dit   = a.reouverture ? 'Fermé, rouvre le ' + a.reouverture.long : 'Fermé';
+  document.querySelectorAll('[data-etat-ouverture]').forEach(el => {
+    el.textContent = texte;
+    if (el.tagName === 'A') el.setAttribute('aria-label', dit + ' — voir les horaires');
+    el.classList.add('ferme');
   });
 }
 
@@ -1294,9 +1432,17 @@ function afficherAnnonce() {
     if (!a) return;
     const contenu = document.getElementById('contenu') || document.querySelector('main');
     if (!contenu) return;
-    /* Les horaires d'abord : s'ils échouaient, aucun bandeau ne doit
-       annoncer une fermeture que le tableau d'en dessous contredirait. */
-    if (a.type === 'fermeture') suspendreHoraires(a);
+    /* La fermeture d'abord : si elle échouait, aucun bandeau ne doit
+       annoncer une fermeture que la pastille d'en haut contredirait. */
+    if (a.ferme) {
+      suspendreHoraires(a);
+      pastilleFermee(a);
+    } else if (a.veille) {
+      /* Les horaires ne sont pas barrés : le magasin est encore ouvert
+         ces jours-ci. Seule la pastille, qui annonce la prochaine
+         ouverture, tomberait dans la fermeture. */
+      pastilleFermee(a);
+    }
     contenu.prepend(bandeauAnnonce(a));
   } catch (e) {
     /* Silence voulu : une annonce mal écrite ne doit rien montrer. */
